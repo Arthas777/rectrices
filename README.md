@@ -1,8 +1,90 @@
-# Rectrices: Code Release
+# Rectrices: Data-Efficient Recovery of Missing Vocabulary for Speculative Decoding
 
-This repository contains the core experiment scripts for **Rectrices**, a data-efficient method for recovering missing vocabulary in speculative decoding.
+Code for the paper *"Rectrices: Data-Efficient Recovery of Missing Vocabulary for Speculative Decoding"*, accepted at AAAI 2027.
 
-## Directory Structure
+## Overview
+
+Rectrices recovers tokens excluded by reduced-vocabulary draft heads while reusing a frozen EAGLE-3 drafter.
+
+- **Missing-token recovery:** A small parallel tail is trained with a budget of 1,000 domain-specific examples.
+- **Parameter efficiency:** A Tensor-Train output projection reduces the tail's parameter cost.
+- **Multilingual gains:** Acceptance length improves by up to 136.6% in the paper, with a modest general-domain throughput trade-off.
+
+This repository provides the core GPU training and evaluation scripts for Llama-3.1-8B and Qwen3-4B.
+
+## Setup
+
+### Dependencies
+
+```bash
+conda create -n eagle python=3.11
+conda activate eagle
+pip install torch --index-url https://download.pytorch.org/whl/cu121
+pip install "transformers==4.57.1" accelerate datasets safetensors tqdm huggingface_hub
+```
+
+### External Model Checkpoints
+
+Download target models and EAGLE3 drafters:
+
+```bash
+mkdir -p models
+
+# Llama-3.1-8B-Instruct (target, ~15GB)
+hf download meta-llama/Llama-3.1-8B-Instruct --local-dir models/Llama-3.1-8B-Instruct
+
+# EAGLE3 Llama drafter (~800MB)
+hf download yuhuili/EAGLE3-LLaMA3.1-Instruct-8B --local-dir models/EAGLE3-LLaMA3.1-Instruct-8B
+
+# Qwen3-4B (target, ~7.6GB)
+hf download Qwen/Qwen3-4B --local-dir models/Qwen3-4B
+
+# EAGLE3 Qwen3 drafter (~400MB)
+hf download AngelSlim/Qwen3-4B_eagle3 --local-dir models/Qwen3-4B_eagle3
+```
+
+**Note:** If the EAGLE3 drafter only provides `pytorch_model.bin`, convert it:
+```python
+import torch
+from safetensors.torch import save_file
+state = torch.load("models/EAGLE3-LLaMA3.1-Instruct-8B/pytorch_model.bin", map_location="cpu")
+save_file(state, "models/EAGLE3-LLaMA3.1-Instruct-8B/model.safetensors")
+```
+
+### EAGLE Framework
+
+```bash
+git clone https://github.com/SafeAILab/EAGLE.git EAGLE
+# Apply the one-file patch (adds return_trace and V_miss tracking to eagenerate):
+cp ea_model_patched.py EAGLE/eagle/model/ea_model.py
+
+# Required by train_tail.py: specforge.utils.padding
+git clone https://github.com/sgl-project/SpecForge.git SpecForge
+git -C SpecForge checkout d5fb617f735db85a680876327f8173de0cb57c15
+export PYTHONPATH="$PWD/SpecForge:${PYTHONPATH:-}"
+```
+
+### Datasets
+
+```bash
+python prepare_datasets.py --datasets medqa chinese korean spanish
+```
+
+Each dataset directory should contain:
+- `{name}_train_1000.jsonl` — 1000 training samples (conversations format)
+- `{name}_test_200.jsonl` — 200 held-out test samples (conversations format)
+
+Conversations format:
+```json
+{"conversations": [{"from": "human", "value": "..."}, {"from": "gpt", "value": "..."}]}
+```
+
+For MT-Bench, only `question.jsonl` (80 prompts) is needed:
+```json
+{"question_id": "...", "category": "...", "turns": ["prompt text"]}
+```
+
+## Repository Structure
 
 ```
 rectrices/
@@ -26,74 +108,10 @@ rectrices/
 │   └── mt_bench/
 ├── EAGLE/                      # Modified EAGLE3 inference framework
 │   └── eagle/model/ea_model.py # (one-file patch: return_trace + V_miss tracking)
-├── checkpoints/                # (output) trained tail weights
-└── results/                    # (output) evaluation JSONs
+└── checkpoints/                # (output) trained tail weights + tail evaluation JSONs
 ```
 
-## Prerequisites
-
-### Environment
-
-```bash
-conda create -n eagle python=3.11
-conda activate eagle
-pip install torch --index-url https://download.pytorch.org/whl/cu121
-pip install transformers accelerate datasets safetensors tqdm
-```
-
-### Models
-
-Download target models and EAGLE3 drafters:
-
-```bash
-mkdir -p models
-
-# Llama-3.1-8B-Instruct (target, ~15GB)
-huggingface-cli download meta-llama/Llama-3.1-8B-Instruct --local-dir models/Llama-3.1-8B-Instruct
-
-# EAGLE3 Llama drafter (~800MB)
-huggingface-cli download yuhuili/EAGLE3-LLaMA3.1-Instruct-8B --local-dir models/EAGLE3-LLaMA3.1-Instruct-8B
-
-# Qwen3-4B (target, ~7.6GB)
-huggingface-cli download Qwen/Qwen3-4B --local-dir models/Qwen3-4B
-
-# EAGLE3 Qwen3 drafter (~400MB)
-huggingface-cli download yuhuili/EAGLE3-Qwen3-4B --local-dir models/Qwen3-4B_eagle3
-```
-
-**Note:** If the EAGLE3 drafter only provides `pytorch_model.bin`, convert it:
-```python
-import torch
-from safetensors.torch import save_file
-state = torch.load("models/EAGLE3-LLaMA3.1-Instruct-8B/pytorch_model.bin", map_location="cpu")
-save_file(state, "models/EAGLE3-LLaMA3.1-Instruct-8B/model.safetensors")
-```
-
-### EAGLE Framework
-
-```bash
-git clone https://github.com/SafeAILab/EAGLE.git EAGLE
-# Apply the one-file patch (adds return_trace and V_miss tracking to eagenerate):
-cp ea_model_patched.py EAGLE/eagle/model/ea_model.py
-```
-
-### Datasets
-
-Each dataset directory should contain:
-- `{name}_train_1000.jsonl` — 1000 training samples (conversations format)
-- `{name}_test_200.jsonl` — 200 held-out test samples (conversations format)
-
-Conversations format:
-```json
-{"conversations": [{"from": "human", "value": "..."}, {"from": "gpt", "value": "..."}]}
-```
-
-For MT-Bench, only `question.jsonl` (80 prompts) is needed:
-```json
-{"question_id": "...", "category": "...", "turns": ["prompt text"]}
-```
-
-## Usage
+## Reproducing Experiments
 
 All scripts auto-resolve paths relative to their own location (or set `RECTRICES_BASE` env var to override).
 
@@ -119,11 +137,11 @@ Train a lightweight tail to cover missing vocabulary:
 # Plain low-rank tail (r=128, 12.8M params)
 python train_tail.py --model llama --data chinese --tail-type plain --rank 128 --epochs 10 --lr 4e-4 --batch-size 2 --gpu 0
 
-# TT tail (r=512, alpha=128, 4.0M params — Pareto-optimal)
+# TT tail (r=512, alpha=128, 4.0M params)
 python train_tail.py --model llama --data chinese --tail-type tt --rank 512 --tt-rank 128 --epochs 10 --lr 4e-4 --batch-size 2 --gpu 0
 ```
 
-Checkpoints are saved to `checkpoints/{model}_{data}_{type}_r{rank}/`.
+Checkpoints are saved to `checkpoints/{model}_{data}_{type}_r{rank}/`; TT adds `_a{tt_rank}` (e.g., `llama_chinese_tt_r512_a128`).
 
 ### Step 3: Evaluate with Tail
 
@@ -134,7 +152,7 @@ Measure end-to-end τ_acc improvement:
 python eval_tail.py --model llama --data chinese --tail-dir checkpoints/llama_chinese_plain_r128 --max-questions 200 --gpu 0
 ```
 
-Output: τ_acc (with +1 bonus token), tok/s, V_miss% (should be 0% with tail).
+Output: τ_acc (with +1 correction/bonus token), tok/s, V_miss%. With a full tail, zero V_miss% reflects full vocabulary support, not perfect prediction. Evaluation JSONs are saved in the tail directory, or the current directory for the baseline.
 
 ## Key Arguments
 
@@ -160,4 +178,12 @@ Output: τ_acc (with +1 bonus token), tok/s, V_miss% (should be 0% with tail).
 
 ## Citation
 
-If you find this code useful, please cite our paper (citation will be added upon publication).
+```bibtex
+@inproceedings{li2027rectrices,
+  title     = {Rectrices: Data-Efficient Recovery of Missing Vocabulary for Speculative Decoding},
+  author    = {Zhiqi Li and Qixuan Fu and Yichi Zhang and Zenglin Xu},
+  booktitle = {Proceedings of the AAAI Conference on Artificial Intelligence},
+  year      = {2027},
+  note      = {Accepted}
+}
+```
