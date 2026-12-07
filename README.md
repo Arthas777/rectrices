@@ -4,13 +4,13 @@ Code for the paper *"Rectrices: Data-Efficient Recovery of Missing Vocabulary fo
 
 ## Overview
 
-Rectrices recovers tokens excluded by reduced-vocabulary draft heads while reusing a frozen EAGLE-3 drafter.
+Rectrices recovers tokens excluded by reduced-vocabulary draft heads while reusing a frozen [EAGLE-3](https://github.com/SafeAILab/EAGLE) drafter.
 
 - **Missing-token recovery:** A small parallel tail is trained with a budget of 1,000 domain-specific examples.
 - **Parameter efficiency:** A Tensor-Train output projection reduces the tail's parameter cost.
 - **Multilingual gains:** Acceptance length improves by up to 136.6% in the paper, with a modest general-domain throughput trade-off.
 
-This repository provides the core GPU training and evaluation scripts for Llama-3.1-8B and Qwen3-4B.
+This repository provides the core GPU training and evaluation scripts for Llama-3.1-8B and Qwen3-4B. For the OpenPangu adaptation on Huawei Ascend NPUs, see [eagle3-rectrices-pangu](https://github.com/printsdf/eagle3-rectrices-pangu).
 
 ## Setup
 
